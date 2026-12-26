@@ -37,9 +37,9 @@ A two-piece, zero-support, thermally isolated desktop enclosure designed in Free
 
 ## Assembly Order
 
-1. Mount the SCD30 carrier PCB onto the 4 front-chamber standoffs using 4× M2.5 screws, with the dual JST-SH connectors facing the right-hand wire notch.
-2. Plug the 4-wire I2C harness (`3V3`, `GND`, `SDA -> GPIO 1`, `SCL -> GPIO 2`) into the ESP32-S3 and seat the ESP32-S3 on the rear cradle with its dual USB-C ports aligned to the left-wall cutout.
-3. Route the 4 wires cleanly through the open top notch in the internal thermal baffle wall and connect them to the SCD30 carrier.
+1. Mount the SCD30 carrier PCB onto the 4 front-chamber standoffs using 4× M2.5 screws, with the dual 4-pin JST-SH (STEMMA QT / Qwiic) I2C connectors facing the right-hand wire notch (`16 mm` bend clearance provided).
+2. Plug your 4-pin JST-SH I2C cable into one of the SCD30 carrier's I2C ports, route the cable cleanly through the open top notch in the internal thermal baffle wall, and connect its female DuPont ends to the ESP32-S3 (`3V3`, `GND`, `SDA -> GPIO 1`, `SCL -> GPIO 2`).
+3. Seat the ESP32-S3 onto the rear cradle with its dual USB-C ports aligned to the left-wall cutout.
 4. Seat the lid (alignment lips snap around the inner perimeter) and secure with 4× M3 corner screws.
 
 ## Regenerating Custom Dimensions

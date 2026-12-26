@@ -21,21 +21,21 @@ Clean-architecture `esp-matter` firmware and a 3D-printable thermally isolated e
 ### Parts List
 - **MCU:** ESP32-S3-DevKitC-1 (or N16R8 dual USB-C clone, 4 MB+ flash)
 - **Sensor:** Sensirion SCD30 on an I2C carrier PCB (e.g. Adafruit PID 4867 / STEMMA QT breakout)
-- **Wires:** 4× female-to-female DuPont jumper wires (or a 4-pin JST-SH STEMMA QT to DuPont cable)
+- **Cable:** 4-pin **JST-SH 1.0 mm (STEMMA QT / Qwiic) I2C cable** with female DuPont ends for the ESP32-S3 header pins *(or 4× female-to-female jumper wires if using the carrier's 6-pin solder header)*
 - **Enclosure fasteners (optional):** 4× M3 × 8–10 mm screws + 4× M2.5 × 4–6 mm screws
 
-### Default Pinout
+### Default Pinout (4-Pin JST-SH / STEMMA QT I2C Connector)
 All GPIOs are configurable in `idf.py menuconfig` → **SCD30 Matter Air Quality Sensor**:
 
-| Signal | ESP32-S3 GPIO | SCD30 Carrier Pin | Notes |
-| :--- | :--- | :--- | :--- |
-| **3.3 V** | `3V3` | `VIN` / `VDD` | Do not exceed 3.3 V on I2C logic lines |
-| **Ground** | `GND` | `GND` | Common ground |
-| **I2C SDA** | `GPIO 1` | `SDA` | I2C address `0x61`, 50 kHz |
-| **I2C SCL** | `GPIO 2` | `SCL` | Clock stretching enabled (`100 ms`) |
-| **Button** | `GPIO 0` (`BOOT`) | — | Hold 5 s = factory reset; 3× click = open commissioning window |
+| Signal | ESP32-S3 GPIO | SCD30 JST-SH Pin | Typical STEMMA QT / Qwiic Wire Color | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Ground** | `GND` | Pin 1 (`GND`) | Black | Common ground |
+| **3.3 V** | `3V3` | Pin 2 (`VDD` / `3V3`) | Red | Do not exceed 3.3 V on I2C logic lines |
+| **I2C SDA** | `GPIO 1` | Pin 3 (`SDA`) | Blue *(or Green)* | I2C address `0x61`, 50 kHz |
+| **I2C SCL** | `GPIO 2` | Pin 4 (`SCL`) | Yellow | Clock stretching enabled (`100 ms`) |
+| **Button** | `GPIO 0` (`BOOT`) | — | — | Hold 5 s = factory reset; 3× click = open commissioning window |
 
-> If using a bare SCD30 module directly, leave the `SEL` pin floating or tied to `GND` to select I2C mode.
+> **Tip:** Always verify your cable's wire colors against the JST-SH pin order (`GND / VDD / SDA / SCL`) printed on the SCD30 carrier PCB, as third-party cables occasionally swap blue/green. If using a bare SCD30 module without a carrier, leave `SEL` floating or tied to `GND` for I2C mode.
 
 ---
 
