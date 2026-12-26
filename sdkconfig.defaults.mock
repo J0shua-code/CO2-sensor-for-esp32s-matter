@@ -1,0 +1,4 @@
+# Optional overlay for testing Matter / Google Home without a physical SCD30 connected.
+# Usage:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.mock" build
+CONFIG_SCD30_USE_MOCK_DATA=y

@@ -1,157 +1,199 @@
-# Matter CO2 Sensor Example (ESP32 + SCD41)
-Matter 이산화탄소 농도 측정 센서 예제 프로젝트<br>
-다음 Matter 클러스터들에 대한 코드 구현 방법을 알아본다
-- Carbon Dioxide Concentration Measurement (Cluster Id: `0x040D`)
-- Temperature Measurement (Cluster ID: `0x0402`)
-- Relative Humidity Measurement (Cluster ID: `0x0405`)
+# ESP32-S3 + SCD30 Matter Air Quality Sensor for Google Home
 
-**2024년 2월 18일 기준 Apple Home 및 Google Home 모두 Air Quality Device Type 지원하지 않음**
+Clean-architecture `esp-matter` firmware and a 3D-printable thermally isolated enclosure for building a **Matter-over-Wi-Fi** CO₂, Temperature, Humidity, and Air Quality monitor using an **ESP32-S3** and a **Sensirion SCD30** sensor — verified working in **Google Home**.
 
-Software (Matter)
+![3D Printable Enclosure Preview](case/scd30_esp32s3_assembly_views.png)
+
+## Features
+
+- **Full Google Home Matter support:** Exposes **CO₂ (ppm)**, **Air Quality index**, **Temperature (°C)**, and **Relative Humidity (%)** so all four metrics appear and update reliably in Google Home.
+- **Fixes the `esp-matter` code-driven cluster bug:** In modern `esp-matter` (`CONFIG_ESP_MATTER_ENABLE_DATA_MODEL=y`), `TemperatureMeasurement` (`0x0402`), `RelativeHumidityMeasurement` (`0x0405`), and `AirQuality` (`0x005B`) are served by code-driven `ServerClusterInterface` instances in `data_model::provider::registry()`, while `CarbonDioxideConcentrationMeasurement` (`0x040D`) uses the legacy attribute store. Calling `esp_matter::attribute::update()` alone leaves Temperature/Humidity at `null` and Air Quality at `Unknown`. This firmware updates the registered cluster objects directly (`SetMeasuredValue()` / `SetAirQuality()`) on the Matter thread and logs live readbacks.
+- **Configurable Matter endpoint topology (`menuconfig`):**
+  - **Single Composite Air Quality Sensor (default):** Endpoint 1 (`0x002C`) with Air Quality, CO₂, Temperature, and Humidity in one unified Google Home device card.
+  - **Multi-Endpoint Node (optional toggle):** Endpoint 1 (`0x002C` Air Quality + CO₂), Endpoint 2 (`0x0302` Temperature Sensor), Endpoint 3 (`0x0307` Humidity Sensor).
+- **Modern ESP-IDF v5.5 SCD30 I2C driver:** Built on `driver/i2c_master.h` at 50 kHz with 100 ms `scl_wait_us` clock-stretching tolerance, CRC-8 verification, deadband + heartbeat filtering, automatic bus recovery, and an optional simulated/mock sensor mode for testing without hardware.
+- **3D-printable enclosure included:** Zero-support, M3-screwed desktop case with hexagonal honeycomb vents and an internal thermal baffle wall separating ESP32-S3 heat from the SCD30 (see [`case/README.md`](case/README.md)).
+
 ---
-1개의 Endpoint가 아래와 같이 생성된다. (센서 모듈이 CO2 농도 뿐만 아니라 온도와 상대 습도 데이터도 제공함)
 
-1. Endpoint ID `1`<br>
-    Device Type: Air Quality Sensor (Classification ID: `0x002C`)<br>
-    [Clusters]
-    - Air Quality (Cluster ID: `0x005B`)
-    - Carbon Dioxide Concentration Measurement (Cluster ID: `0x040D`)<br>
-        [Attributes]
-        - Measured Value (Attribute ID: `0x0000`)
-        - Min Measured Value (Attribute ID: `0x0001`)
-        - Max Measured Value (Attribute ID: `0x0002`)
-        - Measurement Unit (Attribute ID: `0x0008`)
-    - Temperature Measurement (Cluster ID: `0x0402`)<br>
-        [Attributes]
-        - Measured Value (Attribute ID: `0x0000`)
-        - Min Measured Value (Attribute ID: `0x0001`)
-        - Max Measured Value (Attribute ID: `0x0002`)
-    - Relative Humidity Measurement (Cluster ID: `0x0405`)<br>
-        [Attributes]
-        - Measured Value (Attribute ID: `0x0000`)
-        - Min Measured Value (Attribute ID: `0x0001`)
-        - Max Measured Value (Attribute ID: `0x0002`)
+## Hardware & Wiring
 
-Hardware
+### Parts List
+- **MCU:** ESP32-S3-DevKitC-1 (or N16R8 dual USB-C clone, 4 MB+ flash)
+- **Sensor:** Sensirion SCD30 on an I2C carrier PCB (e.g. Adafruit PID 4867 / STEMMA QT breakout)
+- **Wires:** 4× female-to-female DuPont jumper wires (or a 4-pin JST-SH STEMMA QT to DuPont cable)
+- **Enclosure fasteners (optional):** 4× M3 × 8–10 mm screws + 4× M2.5 × 4–6 mm screws
+
+### Default Pinout
+All GPIOs are configurable in `idf.py menuconfig` → **SCD30 Matter Air Quality Sensor**:
+
+| Signal | ESP32-S3 GPIO | SCD30 Carrier Pin | Notes |
+| :--- | :--- | :--- | :--- |
+| **3.3 V** | `3V3` | `VIN` / `VDD` | Do not exceed 3.3 V on I2C logic lines |
+| **Ground** | `GND` | `GND` | Common ground |
+| **I2C SDA** | `GPIO 1` | `SDA` | I2C address `0x61`, 50 kHz |
+| **I2C SCL** | `GPIO 2` | `SCL` | Clock stretching enabled (`100 ms`) |
+| **Button** | `GPIO 0` (`BOOT`) | — | Hold 5 s = factory reset; 3× click = open commissioning window |
+
+> If using a bare SCD30 module directly, leave the `SEL` pin floating or tied to `GND` to select I2C mode.
+
 ---
-[SCD41](https://sensirion.com/media/documents/48C4B7FB/64C134E7/Sensirion_SCD4x_Datasheet.pdf): I2C 통신 방식의 CO2 센서 IC 사용<br>
-<p style="text-align:center"><img src="https://github.com/DFRobot/DFRobot_SCD4X/raw/main/resources/images/SCD41.png" width="300"></p><br>
 
-I2C GPIO 핀번호 변경은 /main/include/definition.h에서 아래 항목을 수정<br>
-default: `SDA` = GPIO`18` / `SCL` = GPIO`19`
-```c
-#define GPIO_PIN_I2C_SCL 19
-#define GPIO_PIN_I2C_SDA 18
+## Matter Data Model
+
+| Cluster | Cluster ID | Update Mechanism | Range / Units |
+| :--- | :--- | :--- | :--- |
+| **Air Quality** | `0x005B` | `AirQualityCluster::SetAirQuality()` | `Good` (< 800 ppm) → `ExtremelyPoor` (≥ 3000 ppm) |
+| **CO₂ Concentration** | `0x040D` | `esp_matter::attribute::update()` | `0 – 40,000 ppm` (`NumericMeasurement`) |
+| **Temperature** | `0x0402` | `TemperatureMeasurementCluster::SetMeasuredValue()` | `-40.00 °C` to `+70.00 °C` (`0.01 °C`) |
+| **Relative Humidity** | `0x0405` | `RelativeHumidityMeasurement::SetMeasuredValue()` | `0.00 %` to `100.00 %` (`0.01 %`) |
+
+---
+
+## Installation & Build Setup
+
+Tested with **ESP-IDF v5.5.4** and **esp-matter (`main`, commit `870c44e`)** on Linux / Windows WSL2 (Ubuntu).
+
+### 1. Install Prerequisites (Ubuntu / WSL2)
+```bash
+sudo apt-get update
+sudo apt-get install -y git gcc g++ pkg-config libssl-dev libdbus-1-dev \
+  libglib2.0-dev libavahi-client-dev ninja-build python3-venv python3-dev \
+  python3-pip unzip libgirepository1.0-dev libcairo2-dev libreadline-dev cmake
 ```
 
-SDK Version
----
-- esp-idf: [v5.1.2](https://github.com/espressif/esp-idf/tree/v5.1.2)
-- esp-matter: [fe4f9f69634b060744f06560b7afdaf25d96ba37](https://github.com/espressif/esp-matter/commit/fe4f9f69634b060744f06560b7afdaf25d96ba37)
-- connectedhomeip: [d38a6496c3abeb3daf6429b1f11172cfa0112a1a](https://github.com/project-chip/connectedhomeip/tree/d38a6496c3abeb3daf6429b1f11172cfa0112a1a)
-  - Matter 1.1 released (2023.05.18)
-  - Matter 1.2 released (2023.10.23)
+### 2. Install ESP-IDF and `esp-matter`
+```bash
+mkdir -p ~/matter && cd ~/matter
 
-SDK Source Code Modification
----
-- esp_matter_cluster.h
-    ```cpp
-    namespace carbon_dioxide_concentration_measurement {
-    typedef struct config {
-        uint16_t cluster_revision;
-        config() : cluster_revision(3) {}
-    } config_t;
+# Clone and install ESP-IDF v5.5.4
+git clone --recursive --branch v5.5.4 https://github.com/espressif/esp-idf.git
+cd esp-idf && ./install.sh esp32s3 && cd ..
 
-    // 아래 한줄 추가
-    cluster_t *create(endpoint_t *endpoint, config_t *config, uint8_t flags);
-    } /* carbon_dioxide_concentration_measurement */
-    ```
-- esp_matter_attribute.cpp
-    ```cpp
-    static esp_err_t get_attr_val_from_data(esp_matter_attr_val_t *val, EmberAfAttributeType attribute_type,
-                                        uint16_t attribute_size, uint8_t *value,
-                                        const EmberAfAttributeMetadata * attribute_metadata)
-    {
-        switch (attribute_type) {
-        /*
-        * 기존 코드 유지
-        */
-        
-        // 아래 블록 추가
-        case ZCL_SINGLE_ATTRIBUTE_TYPE: {
-            using Traits = chip::app::NumericAttributeTraits<float>;
-            Traits::StorageType attribute_value;
-            memcpy((float *)&attribute_value, value, sizeof(Traits::StorageType));
-            if (attribute_metadata->IsNullable()) {
-                if (Traits::IsNullValue(attribute_value)) {
-                    *val = esp_matter_nullable_float(nullable<float>());
-                } else {
-                    *val = esp_matter_nullable_float(attribute_value);
-                }
-            } else {
-                *val = esp_matter_float(attribute_value);
-            }
-            break;
-        }
-        
-        default:
-            *val = esp_matter_invalid(NULL);
-            break;
-        }
-
-        return ESP_OK;
-    }
-    ```
-
-Helper Scripts
----
-SDK 클론 및 설치
-```shell
-$ source ./scripts/install_sdk.sh
-```
-SDK (idf.py) 준비
-```shell
-$ source ./scripts/prepare_sdk.sh
+# Clone and install esp-matter
+git clone --depth 1 https://github.com/espressif/esp-matter.git
+cd esp-matter
+git submodule update --init --depth 1
+cd connectedhomeip/connectedhomeip
+./scripts/checkout_submodules.py --platform esp32 linux --shallow
+cd ../..
+./install.sh
+cd ..
 ```
 
-Build & Flash Firmware
----
-1. Factory Partition (Matter DAC)
-    ```shell
-    $ source ./scripts/flash_factory_dac_provider.sh
-    ```
-2. Configure project
-    ```shell
-    $ idf.py set-target esp32
-    ```
-3. Build Firmware
-    ```shell
-    $ idf.py build
-    ```
-4. Flash Firmware
-    ```shell
-    $ idf.py -p ${seiral_port} flash monitor
-    ```
+### 3. Activate the Environment & Clone This Repository
+```bash
+cd ~/matter
+source esp-idf/export.sh
+source esp-matter/export.sh
 
-QR Code for commisioning
----
-![qrcode.png](./resource/DACProvider/qrcode.png)
-
-Read Data using CHIP-TOOL
----
-이산화탄소 농도 측정값 읽기
-```shell
-$ chip-tool carbondioxideconcentrationmeasurement read measured-value {pairing_node_id} 1
-```
-온도 측정값 읽기
-```shell
-$ chip-tool temperaturemeasurement read measured-value {pairing_node_id} 1
-```
-습도 측정값 읽기
-```shell
-$ chip-tool relativehumiditymeasurement read measured-value {pairing_node_id} 1
+git clone https://github.com/J0shua-code/CO2-sensor-for-esp32s-matter.git
+cd CO2-sensor-for-esp32s-matter
 ```
 
-References
+### 4. Configure & Build
+```bash
+# Set target to ESP32-S3 (only needed once)
+idf.py set-target esp32s3
+
+# Optional: customize GPIOs, endpoint topology, temperature offset, or mock mode
+idf.py menuconfig
+
+# Build firmware (real SCD30 sensor mode by default)
+idf.py build
+```
+
+#### Optional: Build in Simulated/Mock Sensor Mode (No SCD30 Required)
+To test Google Home commissioning before wiring your SCD30:
+```bash
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.mock" reconfigure build
+```
+
+> **WSL2 Tip:** If your repo lives on `/mnt/c/...` (especially in a folder path with spaces), pass a Linux ext4 build directory (`idf.py -B ~/matter/build_co2_sensor build`) for much faster builds and clean CMake/Ninja paths.
+
 ---
-[Matter 이산화탄소 농도 측정 클러스터 개발 예제 (ESP32)](https://yogyui.tistory.com/entry/PROJ-Matter-CO2-%EC%84%BC%EC%84%9C-%EA%B0%9C%EB%B0%9C-%EC%98%88%EC%A0%9C-ESP32)<br>
+
+## Flashing & Monitoring
+
+### Attach USB Device to WSL2 (Windows Users Only)
+Using [usbipd-win](https://github.com/dorssel/usbipd-win) in an elevated Windows PowerShell:
+```powershell
+usbipd list
+usbipd bind --busid <BUSID>     # One-time per device (look for 303a:1001)
+usbipd attach --wsl --busid <BUSID>
+```
+
+### Erase Flash, Flash & Monitor
+```bash
+idf.py -p /dev/ttyACM0 erase-flash flash monitor
+```
+*(Exit the serial monitor with `Ctrl+]`.)*
+
+On boot you should see:
+```text
+I (353)  matter_device: Topology: SINGLE COMPOSITE Air Quality Sensor (EP 1: AQ + CO2 + Temp + RH)
+I (963)  chip[SVR]: SetupQRCode: [MT:Y.K9042C00KA0648G00]
+I (963)  chip[SVR]: Manual pairing code: [34970112332]
+I (2463) scd30: SCD30 detected! Firmware version: ...
+I (7500) matter_device: Matter readback -> CO2=681.9 ppm | AQ=Good | Temp=23.61 C | RH=52.96 %
+```
+
+---
+
+## Google Home Setup & Commissioning
+
+Because this firmware uses Matter development test credentials, register a free test integration in the **Google Home Developer Console** first:
+
+1. Open the **[Google Home Developer Console](https://console.home.google.com/)** signed into the **same Google account** used in your Google Home app.
+2. Create or select a project → go to **Matter → + Add integration**.
+3. Configure the integration with the firmware's default identifiers:
+   - **Device type:** `Air Quality Sensor`
+   - **Vendor ID (VID):** `0xFFF1` *(Test VID)*
+   - **Product ID (PID):** `0x8000`
+4. Click **Save & continue** (certification submission is not required for personal testing).
+5. Ensure a Matter-compatible Google Home hub (e.g. Nest Hub 2nd Gen, Nest Mini, Nest Wifi Pro, Google TV Streamer) is online on your 2.4 GHz Wi-Fi network.
+6. In the **Google Home app**: **Devices → + Add → Matter-enabled device** → scan the QR code URL printed in serial logs or enter the manual pairing code **`34970112332`**, then accept the uncertified test device prompt.
+
+### Button Controls
+- **Hold `BOOT` (GPIO 0) for 5 seconds:** Matter factory reset (clears Wi-Fi credentials & fabrics).
+- **Triple-click `BOOT` (GPIO 0):** Opens a 300-second basic commissioning window for multi-admin sharing or `chip-tool` inspection.
+
+---
+
+## Project Structure
+
+```text
+.
+├── CMakeLists.txt              # Top-level ESP-IDF + esp-matter project config
+├── partitions.csv              # 4 MB dual-OTA Matter partition table
+├── sdkconfig.defaults          # Default ESP32-S3 + Matter configuration (real SCD30)
+├── sdkconfig.defaults.mock     # Optional overlay for mock/simulated sensor mode
+├── LICENSE                     # MIT License
+├── main/
+│   ├── CMakeLists.txt
+│   ├── Kconfig.projbuild       # menuconfig options (pins, topology, ASC, offsets, mock mode)
+│   ├── app_main.cpp            # NVS init, Matter lifecycle & commissioning events
+│   ├── matter_device.h/.cpp    # Endpoint/cluster setup & code-driven cluster update bridge
+│   ├── scd30_driver.h/.cpp     # Sensirion SCD30 driver on ESP-IDF v5.5 driver/i2c_master.h
+│   ├── sensor_task.h/.cpp      # FreeRTOS polling, deadband/heartbeat filter & recovery
+│   └── app_button.h/.cpp       # Debounced GPIO 0 factory reset & commissioning button
+└── case/
+    ├── README.md               # Print settings, fastener BOM & assembly instructions
+    ├── generate_case.py        # Parametric FreeCAD generator script
+    ├── scd30_esp32s3_base.stl  # Print-ready enclosure base
+    ├── scd30_esp32s3_lid.stl   # Print-ready hex-vented lid
+    ├── scd30_esp32s3_*.step    # Editable STEP files (assembly, base, lid)
+    └── scd30_esp32s3_assembly.FCStd
+```
+
+---
+
+## Troubleshooting
+
+- **Temperature / Humidity not updating in Google Home:** Confirm in serial logs that `Matter readback -> ...` shows non-null values. If you previously paired an older firmware with different endpoints, remove the device from Google Home, hold `BOOT` for 5 seconds to factory reset, and pair fresh.
+- **SCD30 I2C timeout or `ESP_ERR_INVALID_CRC`:** Double-check `SDA = GPIO 1`, `SCL = GPIO 2`, `3V3`, `GND`, and ensure the SCD30 `SEL` pin is floating or tied to `GND`. Keep wires short (`≤ 15 cm`).
+- **Temperature reads 1–2 °C high inside an enclosed case:** Set **Temperature Offset** in `idf.py menuconfig` → **SCD30 Matter Air Quality Sensor → SCD30 Sensor Settings** (units of `0.01 °C`, e.g. `150` subtracts `1.50 °C`).
+
+## License
+
+Released under the [MIT License](LICENSE).

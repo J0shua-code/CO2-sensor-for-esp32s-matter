@@ -1,0 +1,110 @@
+menu "SCD30 Matter Air Quality Sensor"
+
+    choice SCD30_MATTER_TOPOLOGY
+        prompt "Matter Endpoint Topology"
+        default SCD30_MATTER_SINGLE_ENDPOINT
+        help
+            Choose how the sensor exposes CO2, Air Quality, Temperature, and Humidity to Matter / Google Home.
+
+        config SCD30_MATTER_SINGLE_ENDPOINT
+            bool "Single Composite Air Quality Sensor (Endpoint 1)"
+            help
+                Exposes one Air Quality Sensor endpoint (0x002C) with Air Quality (0x005B),
+                CO2 Concentration (0x040D), Temperature Measurement (0x0402), and Relative Humidity
+                Measurement (0x0405). Renders as one unified tile in Google Home.
+
+        config SCD30_MATTER_MULTI_ENDPOINT
+            bool "Multi-Endpoint Sensor Node (Endpoints 1, 2, 3)"
+            help
+                Exposes Endpoint 1 as Air Quality Sensor (0x002C: Air Quality + CO2),
+                Endpoint 2 as Temperature Sensor (0x0302), and Endpoint 3 as Humidity Sensor (0x0307).
+    endchoice
+
+    config SCD30_DEVICE_NAME
+        string "Matter Node Label"
+        default "SCD30 Air Quality Sensor"
+        help
+            Default node label exposed in the Matter Basic Information cluster.
+
+    menu "Hardware Pin Configuration"
+        config SCD30_I2C_SDA_GPIO
+            int "I2C SDA GPIO"
+            range 0 48
+            default 1
+            help
+                ESP32-S3 GPIO connected to SCD30 SDA.
+
+        config SCD30_I2C_SCL_GPIO
+            int "I2C SCL GPIO"
+            range 0 48
+            default 2
+            help
+                ESP32-S3 GPIO connected to SCD30 SCL.
+
+        config SCD30_I2C_PORT
+            int "I2C Port Number"
+            range 0 1
+            default 0
+
+        config SCD30_I2C_FREQ_HZ
+            int "I2C Clock Frequency (Hz)"
+            range 10000 100000
+            default 50000
+            help
+                Sensirion recommends 50 kHz (max 100 kHz) for SCD30 due to clock stretching.
+
+        config SCD30_BUTTON_GPIO
+            int "Reset / Commissioning Button GPIO"
+            range -1 48
+            default 0
+            help
+                Active-low push button (GPIO 0 = BOOT button). Set to -1 to disable.
+                Hold 5 s for factory reset; triple-click to open commissioning window.
+    endmenu
+
+    menu "SCD30 Sensor Settings"
+        config SCD30_USE_MOCK_DATA
+            bool "Enable Simulated/Mock Sensor Mode (no SCD30 required)"
+            default n
+            help
+                Generates realistic synthetic CO2, temperature, and humidity readings for testing
+                Matter / Google Home without physical SCD30 hardware connected.
+
+        config SCD30_MEASUREMENT_INTERVAL_SEC
+            int "SCD30 Measurement Interval (seconds)"
+            range 2 1800
+            default 5
+            help
+                Internal sampling interval configured on the SCD30 (2 to 1800 seconds).
+
+        config SCD30_REPORT_HEARTBEAT_SEC
+            int "Max Report Heartbeat Interval (seconds)"
+            range 10 3600
+            default 60
+            help
+                Force a Matter attribute refresh at least once per this interval even if readings
+                have not changed beyond the deadband thresholds.
+
+        config SCD30_ENABLE_ASC
+            bool "Enable Automatic Self-Calibration (ASC)"
+            default y
+            help
+                Enables SCD30 built-in Automatic Self-Calibration (assumes fresh outdoor air
+                ~400 ppm at least once per week).
+
+        config SCD30_TEMP_OFFSET_CENTI_C
+            int "Temperature Offset (0.01 C units, positive subtracts self-heating)"
+            range 0 2000
+            default 0
+            help
+                SCD30 onboard temperature offset in 0.01 C ticks (e.g., 150 = 1.50 C).
+
+        config SCD30_ALTITUDE_METERS
+            int "Altitude Compensation (meters above sea level)"
+            range 0 5000
+            default 0
+            help
+                Set to 0 to disable altitude compensation.
+    endmenu
+
+endmenu
